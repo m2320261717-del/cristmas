@@ -24,6 +24,7 @@ input,textarea{width:100%;font:16px 'Gowun Dodum';padding:10px;margin:6px 0;bord
 #icons input{position:absolute;opacity:0;width:1px}
 #icons input:checked+span{background:var(--gold);border-radius:8px}
 #icons input:focus-visible+span{outline:2px solid var(--red)}
+#letter img{display:block;max-width:100%;border-radius:10px;margin:8px 0}
 #letter{white-space:pre-wrap;text-align:left;line-height:1.7}
 .snow{position:fixed;top:-10px;pointer-events:none;animation:fall linear infinite}
 @keyframes fall{to{transform:translateY(105vh)}}
@@ -48,18 +49,19 @@ input,textarea{width:100%;font:16px 'Gowun Dodum';padding:10px;margin:6px 0;bord
   <div id="icons"></div>
   <input id="name" maxlength="12" placeholder="보내는 사람">
   <textarea id="msg" rows="5" maxlength="300" placeholder="편지를 적어주세요"></textarea>
+  <label>📷 사진 (선택, 최대 4장)<input type="file" id="photo" accept="image/*" multiple></label>
   <button id="send">트리에 달기</button>
   <button class="sub" onclick="this.closest('dialog').close()">닫기</button>
 </dialog>
 <dialog id="read">
   <h2 id="from"></h2>
-  <p id="letter"></p>
+  <div id="letter"></div>
   <button class="sub" onclick="this.closest('dialog').close()">닫기</button>
 </dialog>
 
 <script type="module">
 // ▼ Apps Script 웹 앱 주소(/exec 로 끝남)를 따옴표 안에 붙여넣으세요. 비어 있으면 연습 모드예요.
-const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzKHXIy6mPZLqwxuJUSc8jQwPwkKtI3yDDA_EuU6OBz3dv1QA2f88cRbW-Um3JldOPI/exec';
+const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyKKRrRXJR0srvED6MNBmRyTG7hIf06sJKfxm9dUiz45_dGI0OYb7OmdmmuVgqF7pf-/exec';
 
 let OPEN_AT = Date.parse('2026-12-23T18:15:00+09:00');
 const $ = s => document.querySelector(s);
@@ -99,33 +101,56 @@ if(demo){
   let mem=load(), notify;
   store={
     watch(cb){notify=cb;cb(mem)},
-    async add(o,msg,star){mem=[...mem,{...o,id:star?'star':String(Date.now()),msg}];try{localStorage.setItem(key,JSON.stringify(mem))}catch{}notify(mem)},
-    async letter(oid){return mem.find(o=>o.id===oid)?.msg}
+    async add(o,msg,star,photos){const next=[...mem,{...o,id:star?'star':String(Date.now()),msg,photos}];localStorage.setItem(key,JSON.stringify(next));mem=next;notify(mem)},
+    async letters(){return mem}
   };
 }else{
   let notify, onFail;
-  const pull=async()=>{
-    const r=await (await fetch(SCRIPT_URL+'?t='+id+'&_='+Date.now())).json();
+  const pull=async full=>{
+    const r=await (await fetch(SCRIPT_URL+'?t='+id+(full?'&p=1':'')+'&_='+Date.now())).json();
     OPEN_AT=r.openAt; badge(); return r.list;
   };
   const refresh=()=>pull().then(notify).catch(onFail);
   store={
     watch(cb,fail){notify=cb;onFail=fail;refresh();setInterval(refresh,15000)},
-    async add(o,msg,star){
-      const r=await (await fetch(SCRIPT_URL,{method:'POST',body:JSON.stringify({t:id,name:o.name,icon:o.icon,msg,star,key:star?ownerKey:undefined})})).json();
+    async add(o,msg,star,photos){
+      const r=await (await fetch(SCRIPT_URL,{method:'POST',body:JSON.stringify({t:id,name:o.name,icon:o.icon,msg,star,photos,key:star?ownerKey:undefined})})).json();
       if(!r.ok)throw new Error('거절됨');
       await refresh();
     },
-    async letter(oid){return (await pull()).find(o=>o.id===oid)?.msg}
+    letters:()=>pull(true)
   };
 }
 
 /* 화면 */
 let list=[], page=0;
-function show(from,text){$('#from').textContent=from;$('#letter').textContent=text;$('#read').showModal()}
+function show(from,...parts){
+  $('#from').textContent=from;
+  $('#letter').replaceChildren(...parts.filter(Boolean));
+  $('#read').showModal();
+}
+function picture(src){
+  if(!src?.startsWith('data:image/jpeg;base64,'))return '';
+  const i=new Image();i.src=src;i.alt='첨부한 사진';return i;
+}
+// 사진은 시트 한 칸에 들어가도록 작게 줄여요
+async function shrink(file){
+  const bmp=await createImageBitmap(file), c=document.createElement('canvas');
+  for(let side=640;side>=160;side*=.8){
+    const k=Math.min(1,side/Math.max(bmp.width,bmp.height));
+    c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
+    const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(bmp,0,0,c.width,c.height);
+    const url=c.toDataURL('image/jpeg',.7);
+    if(url.length<=45000)return url;
+  }
+  throw new Error('사진이 너무 커요');
+}
 async function openLetter(o){
   if(!isOpen())return show('아직 잠겨 있어요 🔒',`${o.name}님의 편지는 ${openText()}에 열려요.`);
-  try{show(o.name+'님의 편지',await store.letter(o.id)||'편지를 찾지 못했어요.')}
+  try{
+    const l=(await store.letters()).find(x=>x.id===o.id);
+    show(o.name+'님의 편지',l?.msg||'편지를 찾지 못했어요.',...(l?.photos||[]).map(picture));
+  }
   catch{show('열지 못했어요','인터넷 연결과 기기 시간을 확인하고 다시 눌러주세요.')}
 }
 function render(){
@@ -185,8 +210,8 @@ if(!id){
     if(!isOpen())return show('아직 잠겨 있어요 🔒',`모든 편지는 ${openText()}에 열려요.`);
     if(!list.length)return show('아직 편지가 없어요','첫 번째 오너먼트를 달아주세요.');
     try{
-      const all=await Promise.all(list.map(async o=>`${o.id==='star'?'⭐':'🎄'} ${o.name}\n${await store.letter(o.id)||''}`));
-      show('모두의 편지',all.join('\n\n'));
+      const all=await store.letters();
+      show('모두의 편지',...all.flatMap(o=>[`${o.id==='star'?'⭐':'🎄'} ${o.name}\n${o.msg||''}\n`,...(o.photos||[]).map(picture),'\n']));
     }catch{show('열지 못했어요','인터넷 연결과 기기 시간을 확인하고 다시 눌러주세요.')}
   });
   const next=button('다음 오너먼트','sub',()=>{page=(page+1)%Math.ceil(list.length/SLOTS.length);render()});
@@ -196,12 +221,19 @@ if(!id){
     l.innerHTML=`<input type="radio" name="icon" value="${i+1}" aria-label="장식 ${i+1}" ${i?'':'checked'}><span><img src="${src}" alt=""></span>`;
     $('#icons').append(l);
   });
+  // 4장을 넘게 고르면 다시 고르게 해요
+  $('#photo').onchange=e=>{
+    e.target.setCustomValidity(e.target.files.length>4?'사진은 4장까지 고를 수 있어요':'');
+    if(!e.target.reportValidity())e.target.value='';
+  };
   $('#send').onclick=async()=>{
     const name=$('#name').value.trim(), msg=$('#msg').value.trim();
     if(!name||!msg)return (name?$('#msg'):$('#name')).focus();
     $('#send').disabled=true;
     try{
-      await store.add({name,icon:starMode?0:Number($('[name=icon]:checked').value),at:Date.now()},msg,starMode);
+      const photos=await Promise.all([...$('#photo').files].map(shrink));
+      await store.add({name,icon:starMode?0:Number($('[name=icon]:checked').value),at:Date.now()},msg,starMode,photos);
+      $('#photo').value='';
       $('#msg').value='';$('#write').close();
     }catch{$('#send').textContent='실패했어요. 다시 누르기'}
     $('#send').disabled=false;
