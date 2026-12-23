@@ -32,7 +32,7 @@ input,textarea{width:100%;font:16px 'Gowun Dodum';padding:10px;margin:6px 0;bord
 </head>
 <body>
 <h1 id="title">트리 편지함 🎄</h1>
-<div id="badge">12/23 오후 5시 40분 오픈 🔒</div>
+<div id="badge">12/23 오후 6시 15분 오픈 🔒</div>
 <svg id="tree" viewBox="0 0 400 470" aria-label="크리스마스 트리"></svg>
 <p id="info">불러오는 중…</p>
 <div id="actions"></div>
@@ -61,7 +61,7 @@ input,textarea{width:100%;font:16px 'Gowun Dodum';padding:10px;margin:6px 0;bord
 // ▼ Firebase 콘솔의 설정값을 여기에 붙여넣으세요. null이면 연습 모드입니다.
 const firebaseConfig = null;
 
-const OPEN_AT = Date.parse('2026-12-23T17:40:00+09:00');
+const OPEN_AT = Date.parse('2026-12-23T18:15:00+09:00');
 const $ = s => document.querySelector(s);
 const q = new URLSearchParams(location.search);
 const id = q.get('t'), owner = q.get('n') || '친구';
@@ -124,7 +124,7 @@ if(demo){
 let list=[], page=0;
 function show(from,text){$('#from').textContent=from;$('#letter').textContent=text;$('#read').showModal()}
 async function openLetter(o){
-  if(!isOpen())return show('아직 잠겨 있어요 🔒',`${o.name}님의 편지는 12월 23일 오후 5시 40분에 열려요.`);
+  if(!isOpen())return show('아직 잠겨 있어요 🔒',`${o.name}님의 편지는 12월 23일 오후 6시 15분에 열려요.`);
   try{show(o.name+'님의 편지',await store.letter(o.id)||'편지를 찾지 못했어요.')}
   catch{show('열지 못했어요','인터넷 연결과 기기 시간을 확인하고 다시 눌러주세요.')}
 }
@@ -182,7 +182,7 @@ if(!id){
     catch{prompt('이 주소를 복사하세요',location.href)}
   });
   button('모든 편지 보기','sub',async()=>{
-    if(!isOpen())return show('아직 잠겨 있어요 🔒','모든 편지는 12월 23일 오후 5시 40분에 열려요.');
+    if(!isOpen())return show('아직 잠겨 있어요 🔒','모든 편지는 12월 23일 오후 6시 15분에 열려요.');
     if(!list.length)return show('아직 편지가 없어요','첫 번째 오너먼트를 달아주세요.');
     try{
       const all=await Promise.all(list.map(async o=>`${o.id==='star'?'⭐':'🎄'} ${o.name}\n${await store.letter(o.id)||''}`));
