@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>트리 편지함</title>
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Dodum&family=Jua&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#12382e;--panel:#fffaf0;--ink:#24352f;--red:#c8354a;--gold:#f6cf65;--text:#fff}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(circle at 50% 35%,#2d6251,var(--bg) 70%);color:var(--text);font-family:'Gowun Dodum',sans-serif;text-align:center;padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom)}
+h1{font-family:Jua,sans-serif;font-weight:400;margin:24px 0 4px}
+#badge{display:inline-block;background:var(--gold);color:var(--ink);border-radius:8px;padding:4px 14px;font-family:Jua}
+svg{width:min(100%,420px);display:block;margin:auto}
+.orn{cursor:pointer;font-size:26px}.orn text+text{font-size:11px;fill:#fff;paint-order:stroke;stroke:#12382e;stroke-width:3px}
+button{font:18px Jua,sans-serif;border:0;border-radius:30px;padding:12px 24px;background:var(--red);color:#fff;cursor:pointer;margin:4px}
+button.sub{background:var(--panel);color:var(--ink)}
+dialog{border:0;border-radius:18px;background:var(--panel);color:var(--ink);width:min(92vw,360px);padding:20px}
+dialog::backdrop{background:#0009}
+input,textarea{width:100%;font:16px 'Gowun Dodum';padding:10px;margin:6px 0;border:2px solid #c9d8d0;border-radius:10px;background:#fff;color:var(--ink)}
+#icons label{font-size:28px;cursor:pointer;padding:4px;display:inline-block;border-radius:10px}
+#icons input{position:absolute;opacity:0;width:1px}
+#icons input:checked+span{background:var(--gold);border-radius:8px}
+#icons input:focus-visible+span{outline:2px solid var(--red)}
+#letter{white-space:pre-wrap;text-align:left;line-height:1.7}
+.snow{position:fixed;top:-10px;pointer-events:none;animation:fall linear infinite}
+@keyframes fall{to{transform:translateY(105vh)}}
+@media(prefers-reduced-motion:reduce){.snow{display:none}}
+</style>
+</head>
+<body>
+<h1 id="title">트리 편지함 🎄</h1>
+<div id="badge">12/23 오후 4시 15분 오픈 🔒</div>
+<svg id="tree" viewBox="0 0 400 470" aria-label="크리스마스 트리"></svg>
+<p id="info">불러오는 중…</p>
+<div id="actions"></div>
+<p id="demo" hidden>연습 모드: 편지가 이 기기에만 저장돼요.</p>
+
+<dialog id="make">
+  <h2>내 트리 만들기</h2>
+  <input id="owner" maxlength="10" placeholder="내 이름 (예: 아기돼지)">
+  <button id="makeBtn">트리 만들기</button>
+</dialog>
+<dialog id="write">
+  <h2>오너먼트 달기</h2>
+  <div id="icons"></div>
+  <input id="name" maxlength="12" placeholder="보내는 사람">
+  <textarea id="msg" rows="5" maxlength="300" placeholder="편지를 적어주세요"></textarea>
+  <button id="send">트리에 달기</button>
+  <button class="sub" onclick="this.closest('dialog').close()">닫기</button>
+</dialog>
+<dialog id="read">
+  <h2 id="from"></h2>
+  <p id="letter"></p>
+  <button class="sub" onclick="this.closest('dialog').close()">닫기</button>
+</dialog>
+
+<script type="module">
+// ▼ Firebase 콘솔의 설정값을 여기에 붙여넣으세요. null이면 연습 모드입니다.
+const firebaseConfig = null;
+
+const OPEN_AT = Date.parse('2026-12-23T16:15:00+09:00');
+const $ = s => document.querySelector(s);
+const q = new URLSearchParams(location.search);
+const id = q.get('t'), owner = q.get('n') || '친구';
+const demo = !firebaseConfig;
+// 연습 모드에서만 ?preview 로 오픈 후 화면을 미리 볼 수 있어요.
+const isOpen = () => Date.now() >= OPEN_AT || (demo && q.has('preview'));
+
+/* 트리 그리기 */
+const NS='http://www.w3.org/2000/svg';
+function el(tag,attrs,parent=$('#tree'),text){
+  const e=document.createElementNS(NS,tag);
+  for(const k in attrs)e.setAttribute(k,attrs[k]);
+  if(text)e.textContent=text;
+  parent.append(e);return e;
+}
+el('rect',{x:182,y:385,width:36,height:50,fill:'#7a4e32'});
+[[180,400,175],[120,315,145],[65,230,112],[20,150,78]].forEach(([top,bottom,half])=>{
+  let d=`M200 ${top} L${200+half} ${bottom}`;
+  for(let i=1;i<=8;i++){const x=200+half-half*2*i/8;d+=` Q${x+half/8} ${bottom+22} ${x} ${bottom}`;}
+  el('path',{d:d+'Z',fill:'#f1f6f7',stroke:'#c3d5da','stroke-width':3});
+});
+el('text',{x:200,y:38,'text-anchor':'middle','font-size':46,fill:'#f6cf65'},undefined,'★');
+el('ellipse',{cx:200,cy:445,rx:185,ry:22,fill:'#e4eef1'});
+const layer=el('g',{});
+const SLOTS=[[200,100],[175,160],[228,175],[198,225],[145,240],[255,250],[175,295],[232,305],[110,315],[290,320],[145,365],[260,370],[205,365],[75,385],[325,385],[205,150]];
+
+/* 저장소 */
+let store;
+if(demo){
+  const key='tree:'+id;
+  const load=()=>{try{return JSON.parse(localStorage.getItem(key))||[]}catch{return[]}};
+  let mem=load(), notify;
+  store={
+    watch(cb){notify=cb;cb(mem)},
+    async add(o,msg){mem=[...mem,{...o,id:String(Date.now()),msg}];try{localStorage.setItem(key,JSON.stringify(mem))}catch{}notify(mem)},
+    async letter(oid){return mem.find(o=>o.id===oid)?.msg}
+  };
+}else{
+  const base='https://www.gstatic.com/firebasejs/10.12.0/';
+  const {initializeApp}=await import(base+'firebase-app.js');
+  const f=await import(base+'firebase-firestore.js');
+  const db=f.getFirestore(initializeApp(firebaseConfig));
+  const col=n=>f.collection(db,'trees',id,n);
+  store={
+    watch(cb,fail){f.onSnapshot(f.query(col('ornaments'),f.orderBy('at')),s=>cb(s.docs.map(d=>({id:d.id,...d.data()}))),fail)},
+    async add(o,msg){
+      const ref=f.doc(col('ornaments')), batch=f.writeBatch(db);
+      batch.set(ref,o);
+      batch.set(f.doc(col('letters'),ref.id),{msg});
+      await batch.commit();
+    },
+    async letter(oid){return (await f.getDoc(f.doc(col('letters'),oid))).data()?.msg}
+  };
+}
+
+/* 화면 */
+let list=[], page=0;
+function show(from,text){$('#from').textContent=from;$('#letter').textContent=text;$('#read').showModal()}
+async function openLetter(o){
+  if(!isOpen())return show('아직 잠겨 있어요 🔒',`${o.name}님의 편지는 12월 23일 오후 4시 15분에 열려요.`);
+  try{show(o.name+'님의 편지',await store.letter(o.id)||'편지를 찾지 못했어요.')}
+  catch{show('열지 못했어요','인터넷 연결과 기기 시간을 확인하고 다시 눌러주세요.')}
+}
+function render(){
+  const pages=Math.max(1,Math.ceil(list.length/SLOTS.length));
+  layer.replaceChildren();
+  list.slice(page*SLOTS.length,(page+1)*SLOTS.length).forEach((o,i)=>{
+    const [x,y]=SLOTS[i];
+    const g=el('g',{class:'orn',tabindex:0,role:'button'},layer);
+    el('text',{x,y,'text-anchor':'middle'},g,o.icon);
+    el('text',{x,y:y+15,'text-anchor':'middle'},g,o.name);
+    g.onclick=()=>openLetter(o);
+    g.onkeydown=e=>{if(e.key==='Enter')openLetter(o)};
+  });
+  $('#info').textContent=list.length?`오너먼트 ${list.length}개가 달렸어요`:'첫 번째 오너먼트를 달아주세요';
+  $('#next').hidden=pages<2;
+}
+function button(text,cls,fn){const b=document.createElement('button');b.textContent=text;b.className=cls;b.onclick=fn;$('#actions').append(b);return b}
+const badge=()=>{if(isOpen())$('#badge').textContent='편지가 열렸어요 🎁'};
+badge();setInterval(badge,1000);
+
+if(!id){
+  $('#info').textContent='친구들의 편지를 모을 트리를 만들어 보세요.';
+  button('내 트리 만들기','',()=>$('#make').showModal());
+  $('#makeBtn').onclick=()=>{
+    const n=$('#owner').value.trim();
+    if(!n)return $('#owner').focus();
+    location.search=new URLSearchParams({t:crypto.randomUUID(),n});
+  };
+}else{
+  $('#title').textContent=owner+'님의 트리 🎄';
+  $('#demo').hidden=!demo;
+  button('오너먼트 달기','',()=>$('#write').showModal());
+  button('링크 복사','sub',async e=>{
+    try{await navigator.clipboard.writeText(location.href);e.target.textContent='복사했어요'}
+    catch{prompt('이 주소를 복사하세요',location.href)}
+  });
+  const next=button('다음 오너먼트','sub',()=>{page=(page+1)%Math.ceil(list.length/SLOTS.length);render()});
+  next.id='next';next.hidden=true;
+  ['🔴','🎁','🔔','🍪','⛄','🧦','🦌','🐷'].forEach((c,i)=>{
+    const l=document.createElement('label');
+    l.innerHTML=`<input type="radio" name="icon" value="${c}" ${i?'':'checked'}><span>${c}</span>`;
+    $('#icons').append(l);
+  });
+  $('#send').onclick=async()=>{
+    const name=$('#name').value.trim(), msg=$('#msg').value.trim();
+    if(!name||!msg)return (name?$('#msg'):$('#name')).focus();
+    $('#send').disabled=true;
+    try{
+      await store.add({name,icon:$('[name=icon]:checked').value,at:Date.now()},msg);
+      $('#msg').value='';$('#write').close();
+    }catch{$('#send').textContent='실패했어요. 다시 누르기'}
+    $('#send').disabled=false;
+  };
+  store.watch(l=>{list=l;render()},()=>$('#info').textContent='트리를 불러오지 못했어요. Firebase 설정을 확인하세요.');
+}
+for(let i=0;i<30;i++){
+  const s=document.createElement('span');s.className='snow';s.textContent='•';
+  s.style.cssText=`left:${Math.random()*100}vw;animation-duration:${7+Math.random()*8}s;animation-delay:-${Math.random()*15}s;opacity:${.3+Math.random()*.6}`;
+  document.body.append(s);
+}
+</script>
+</body>
+</html>
