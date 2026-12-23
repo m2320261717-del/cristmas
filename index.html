@@ -58,14 +58,15 @@ input,textarea{width:100%;font:16px 'Gowun Dodum';padding:10px;margin:6px 0;bord
 </dialog>
 
 <script type="module">
-// ▼ Firebase 콘솔의 설정값을 여기에 붙여넣으세요. null이면 연습 모드입니다.
-const firebaseConfig = null;
+// ▼ Apps Script 웹 앱 주소(/exec 로 끝남)를 따옴표 안에 붙여넣으세요. 비어 있으면 연습 모드예요.
+const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzKHXIy6mPZLqwxuJUSc8jQwPwkKtI3yDDA_EuU6OBz3dv1QA2f88cRbW-Um3JldOPI/exec';
 
-const OPEN_AT = Date.parse('2026-12-23T18:15:00+09:00');
+let OPEN_AT = Date.parse('2026-12-23T18:15:00+09:00');
 const $ = s => document.querySelector(s);
 const q = new URLSearchParams(location.search);
 const id = q.get('t'), owner = q.get('n') || '친구';
-const demo = !firebaseConfig;
+const demo = !SCRIPT_URL;
+const openText = () => new Date(OPEN_AT).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',month:'long',day:'numeric',hour:'numeric',minute:'2-digit'});
 // 연습 모드에서만 ?preview 로 오픈 후 화면을 미리 볼 수 있어요.
 const isOpen = () => Date.now() >= OPEN_AT || (demo && q.has('preview'));
 
@@ -102,21 +103,20 @@ if(demo){
     async letter(oid){return mem.find(o=>o.id===oid)?.msg}
   };
 }else{
-  const base='https://www.gstatic.com/firebasejs/10.12.0/';
-  const {initializeApp}=await import(base+'firebase-app.js');
-  const f=await import(base+'firebase-firestore.js');
-  const db=f.getFirestore(initializeApp(firebaseConfig));
-  const col=n=>f.collection(db,'trees',id,n);
+  let notify, onFail;
+  const pull=async()=>{
+    const r=await (await fetch(SCRIPT_URL+'?t='+id+'&_='+Date.now())).json();
+    OPEN_AT=r.openAt; badge(); return r.list;
+  };
+  const refresh=()=>pull().then(notify).catch(onFail);
   store={
-    watch(cb,fail){f.onSnapshot(f.query(col('ornaments'),f.orderBy('at')),s=>cb(s.docs.map(d=>({id:d.id,...d.data()}))),fail)},
+    watch(cb,fail){notify=cb;onFail=fail;refresh();setInterval(refresh,15000)},
     async add(o,msg,star){
-      const ref=star?f.doc(col('ornaments'),'star'):f.doc(col('ornaments')), batch=f.writeBatch(db);
-      batch.set(ref,o);
-      if(star)batch.set(f.doc(col('proof'),'star'),{k:ownerKey});
-      batch.set(f.doc(col('letters'),ref.id),{msg});
-      await batch.commit();
+      const r=await (await fetch(SCRIPT_URL,{method:'POST',body:JSON.stringify({t:id,name:o.name,icon:o.icon,msg,star,key:star?ownerKey:undefined})})).json();
+      if(!r.ok)throw new Error('거절됨');
+      await refresh();
     },
-    async letter(oid){return (await f.getDoc(f.doc(col('letters'),oid))).data()?.msg}
+    async letter(oid){return (await pull()).find(o=>o.id===oid)?.msg}
   };
 }
 
@@ -124,7 +124,7 @@ if(demo){
 let list=[], page=0;
 function show(from,text){$('#from').textContent=from;$('#letter').textContent=text;$('#read').showModal()}
 async function openLetter(o){
-  if(!isOpen())return show('아직 잠겨 있어요 🔒',`${o.name}님의 편지는 12월 23일 오후 6시 15분에 열려요.`);
+  if(!isOpen())return show('아직 잠겨 있어요 🔒',`${o.name}님의 편지는 ${openText()}에 열려요.`);
   try{show(o.name+'님의 편지',await store.letter(o.id)||'편지를 찾지 못했어요.')}
   catch{show('열지 못했어요','인터넷 연결과 기기 시간을 확인하고 다시 눌러주세요.')}
 }
@@ -147,7 +147,7 @@ function render(){
   $('#next')&&($('#next').hidden=pages<2);
 }
 function button(text,cls,fn){const b=document.createElement('button');b.textContent=text;b.className=cls;b.onclick=fn;$('#actions').append(b);return b}
-const badge=()=>{if(isOpen())$('#badge').textContent='편지가 열렸어요 🎁'};
+function badge(){$('#badge').textContent=isOpen()?'편지가 열렸어요 🎁':openText()+' 오픈 🔒'}
 badge();setInterval(badge,1000);
 
 if(!id){
@@ -182,7 +182,7 @@ if(!id){
     catch{prompt('이 주소를 복사하세요',location.href)}
   });
   button('모든 편지 보기','sub',async()=>{
-    if(!isOpen())return show('아직 잠겨 있어요 🔒','모든 편지는 12월 23일 오후 6시 15분에 열려요.');
+    if(!isOpen())return show('아직 잠겨 있어요 🔒',`모든 편지는 ${openText()}에 열려요.`);
     if(!list.length)return show('아직 편지가 없어요','첫 번째 오너먼트를 달아주세요.');
     try{
       const all=await Promise.all(list.map(async o=>`${o.id==='star'?'⭐':'🎄'} ${o.name}\n${await store.letter(o.id)||''}`));
@@ -207,7 +207,7 @@ if(!id){
     $('#send').disabled=false;
   };
   let first=true;
-  store.watch(l=>{list=l;render();if(first&&isOwner&&!l.some(o=>o.id==='star'))openWrite(true);first=false},()=>$('#info').textContent='트리를 불러오지 못했어요. Firebase 설정을 확인하세요.');
+  store.watch(l=>{list=l;render();if(first&&isOwner&&!l.some(o=>o.id==='star'))openWrite(true);first=false},()=>$('#info').textContent='트리를 불러오지 못했어요. Apps Script 주소와 배포 설정을 확인하세요.');
 }
 for(let i=0;i<30;i++){
   const s=document.createElement('span');s.className='snow';s.textContent='•';
