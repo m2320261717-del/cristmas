@@ -71,6 +71,8 @@ const q = new URLSearchParams(location.search);
 const id = q.get('t'), owner = q.get('n') || '친구';
 const demo = !SCRIPT_URL;
 let opened=false; // 주인이 복주머니를 열었는지
+const isOpen = () => opened;
+const CLOSED='주인이 복주머니를 열면 읽을 수 있어요.';
 
 
 const I=src=>{const i=new Image();i.src=src;return i};
@@ -175,13 +177,23 @@ function drawShot(now){
   if(!go)drawLetter(tip-200*S,y-20*S,270*S);
   else if(!drop){const k=go*go*(3-2*go);drawLetter(195+125*k,444-264*k,149+21*k)}
   else{x.save();x.beginPath();x.rect(0,0,640,openedAt===null?300:420);x.clip();drawLetter(320,180+330*drop,170-60*drop);x.restore()}
-  if(e>=3){$('#info').textContent=shot.name+'님의 편지가 들어갔어요!';shot=null}
+  if(e>=3){$('#info').textContent=shot.name+(saving?'님의 편지를 저장하는 중이에요. 창을 닫지 마세요':'님의 편지가 들어갔어요!');shot=null}
 }
 function frame(now){x.setTransform(1,0,0,1,0,0);x.clearRect(0,0,$('#c').width,800);x.translate(off,0);drawBag(now);drawScatter(now);if(shot)drawShot(now);requestAnimationFrame(frame)}
 requestAnimationFrame(frame);
 
 /* 화면 */
-let list=[];
+let list=[], cache=[], loading=null, saving=false;if(!shot)render();
+// 열리면 편지를 미리 받아 두고, 누를 때는 받아 둔 것을 바로 보여줘요
+async function getLetter(oid){
+  let l=cache.find(v=>v.id===oid);
+  if(l?.msg)return l;
+  await preload();
+  return cache.find(v=>v.id===oid);
+}
+function preload(){
+  return loading??=Promise.resolve(store.letters()).then(v=>{cache=v}).finally(()=>loading=null);
+}
 function show(from,...parts){
   $('#from').textContent=from;
   $('#letter').replaceChildren(...parts.filter(Boolean));
@@ -206,11 +218,14 @@ async function shrink(file){
 async function openLetter(o){
   if(!isOpen())return show('아직 잠겨 있어요 🔒',CLOSED);
   try{
-    const l=(await store.letters()).find(v=>v.id===o.id);
+    if(!cache.find(v=>v.id===o.id)?.msg)show(o.name+'님의 편지','불러오는 중…');
+    const l=await getLetter(o.id);
+    $('#read').close();
     show(o.name+'님의 편지',l?.msg||'편지를 찾지 못했어요.',...(l?.photos||[]).map(picture));
   }catch{show('열지 못했어요','인터넷 연결을 확인하고 다시 눌러주세요.')}
 }
 function render(){
+  if(opened&&list.some(o=>!cache.find(v=>v.id===o.id)?.msg))preload().catch(()=>{});
   if(opened&&openedAt===null)openedAt=performance.now();
   $('#letters').hidden=opened;
   if($('#openBtn'))$('#openBtn').hidden=opened;
@@ -223,7 +238,8 @@ function render(){
 }
 async function openBag(){
   if(!confirm('지금 복주머니를 열까요? 열면 링크를 가진 모두가 편지를 읽을 수 있고, 다시 닫을 수 없어요.'))return;
-  try{await store.open();badge()}catch{$('#info').textContent='열지 못했어요. 잠시 뒤 다시 눌러주세요.'}
+  openedAt=performance.now();
+  try{await store.open();badge()}catch{openedAt=null;$('#info').textContent='열지 못했어요. 잠시 뒤 다시 눌러주세요.'}
 }
 $('#c').onclick=e=>{
   if(!id){$('#info').textContent='먼저 복주머니를 만들어 주세요';return}
@@ -285,11 +301,17 @@ if(!id){
     $('#send').disabled=true;
     try{
       const photos=await Promise.all([...$('#photo').files].map(shrink));
-      await store.add({name,icon:starMode?0:1,at:Date.now()},msg,starMode,photos);
-      $('#photo').value='';
-      $('#msg').value='';$('#write').close();
+      $('#write').close();
       shot={t:performance.now(),name};$('#info').textContent='슈웅!';scrollTo({top:0,behavior:'smooth'});
-    }catch{$('#err').textContent='보내지 못했어요. 같은 이름으로 이미 보냈는지 확인해 주세요'}
+      saving=true;
+      await store.add({name,icon:starMode?0:1,at:Date.now()},msg,starMode,photos);
+      $('#msg').value='';$('#photo').value='';
+    }catch{
+      shot=null;render();
+      $('#err').textContent='보내지 못했어요. 같은 이름으로 이미 보냈는지 확인해 주세요';
+      if(!$('#write').open)$('#write').showModal();
+    }
+    saving=false;
     $('#send').disabled=false;
   };
   let first=true;
