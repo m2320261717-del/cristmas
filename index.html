@@ -2371,7 +2371,7 @@ var qrcode = function() {
 </script>
 <script type="module">
 // ▼ Apps Script 웹 앱 주소(/exec 로 끝남)를 따옴표 안에 붙여넣으세요. 비어 있으면 연습 모드예요.
-const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwfMA9qL2RK0imuRegPPvZ8gND4nhoDwQZIaeI-wuxyY1Sp0dFzgUJs2jwEfgZw2k0J/exec';
+const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxI6VrwCAL9kcWTKxpENoPJRXwOKuvJ3VSI54K88gQjTfEeyqOi21QuEbY3DiBchpUN/exec';
 
 const $ = s => document.querySelector(s);
 const q = new URLSearchParams(location.search);
@@ -2379,7 +2379,8 @@ const id = q.get('t'), owner = q.get('n') || '친구';
 const demo = !SCRIPT_URL;
 let opened=false; // 주인이 복주머니를 열었는지
 const isOpen = () => opened;
-const CLOSED='주인이 복주머니를 열면 읽을 수 있어요.';
+const CLOSED='주인이 복주머니를 열기 전에는 볼 수 없어요.';
+const canRead = o => isOwner || o.id==='star'; // 친구 편지는 주인만
 
 
 const I=src=>{const i=new Image();i.src=src;return i};
@@ -2422,7 +2423,12 @@ if(demo){
       if(!r.ok)throw new Error('거절됨');
       await refresh();
     },
-    letters:()=>pull(true)
+    async letters(){
+      if(!isOwner)return pull(true);
+      const r=await (await fetch(SCRIPT_URL,{method:'POST',body:JSON.stringify({t:id,read:true,key:ownerKey})})).json();
+      if(!r.ok)throw new Error('거절됨');
+      return r.list;
+    }
   };
 }
 
@@ -2523,6 +2529,7 @@ async function shrink(file){
   throw new Error('사진이 너무 커요');
 }
 async function openLetter(o){
+  if(opened&&!canRead(o))return show('주인만 읽을 수 있어요 🔒',`${o.name}님의 편지는 복주머니 주인만 볼 수 있어요.`);
   if(!isOpen())return show('아직 잠겨 있어요 🔒',CLOSED);
   try{
     if(!cache.find(v=>v.id===o.id)?.msg)show(o.name+'님의 편지','불러오는 중…');
@@ -2532,7 +2539,7 @@ async function openLetter(o){
   }catch{show('열지 못했어요','인터넷 연결을 확인하고 다시 눌러주세요.')}
 }
 function render(){
-  if(opened&&list.some(o=>!cache.find(v=>v.id===o.id)?.msg))preload().catch(()=>{});
+  if(opened&&list.some(o=>canRead(o)&&!cache.find(v=>v.id===o.id)?.msg))preload().catch(()=>{});
   if(opened&&openedAt===null)openedAt=performance.now();
   $('#letters').hidden=opened;
   if($('#openBtn'))$('#openBtn').hidden=opened;
@@ -2544,7 +2551,7 @@ function render(){
   if($('#starBtn'))$('#starBtn').hidden=list.some(o=>o.id==='star');
 }
 async function openBag(){
-  if(!confirm('지금 복주머니를 열까요? 열면 링크를 가진 모두가 편지를 읽을 수 있고, 다시 닫을 수 없어요.'))return;
+  if(!confirm('지금 복주머니를 열까요? 열면 주인인 나만 편지를 읽을 수 있고, 다시 닫을 수 없어요.'))return;
   openedAt=performance.now();
   try{await store.open();badge()}catch{openedAt=null;$('#info').textContent='열지 못했어요. 잠시 뒤 다시 눌러주세요.'}
 }
@@ -2594,7 +2601,7 @@ if(!id){
     try{await navigator.clipboard.writeText(location.href);e.target.textContent='복사했어요'}
     catch{prompt('이 주소를 복사하세요',location.href)}
   });
-  button('모든 편지 보기','sub',async()=>{
+  if(isOwner)button('모든 편지 보기','sub',async()=>{
     if(!isOpen())return show('아직 잠겨 있어요 🔒',CLOSED);
     if(!list.length)return show('아직 편지가 없어요','첫 편지를 보내주세요.');
     try{
