@@ -64,16 +64,13 @@ canvas{display:block;width:calc(100% + 32px);margin:0 -16px;cursor:pointer;touch
 
 <script type="module">
 // ▼ Apps Script 웹 앱 주소(/exec 로 끝남)를 따옴표 안에 붙여넣으세요. 비어 있으면 연습 모드예요.
-const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxO32XzDtSoR9SxE4ioCw6zGvj_ysY9qjLQ5_-HCkybZyJ8-w0gKw7EJEPyhWJkCu7Q/exec';
+const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwfMA9qL2RK0imuRegPPvZ8gND4nhoDwQZIaeI-wuxyY1Sp0dFzgUJs2jwEfgZw2k0J/exec';
 
-let OPEN_AT = Date.parse('2027-02-07T00:00:00+09:00');
 const $ = s => document.querySelector(s);
 const q = new URLSearchParams(location.search);
 const id = q.get('t'), owner = q.get('n') || '친구';
 const demo = !SCRIPT_URL;
-const openText = () => new Date(OPEN_AT).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',month:'long',day:'numeric',hour:'numeric',minute:'2-digit'});
-// 연습 모드에서만 ?preview 로 오픈 후 화면을 미리 볼 수 있어요.
-const isOpen = () => Date.now() >= OPEN_AT || (demo && q.has('preview'));
+let opened=false; // 주인이 복주머니를 열었는지
 
 
 const I=src=>{const i=new Image();i.src=src;return i};
@@ -92,7 +89,8 @@ if(demo){
   const load=()=>{try{return JSON.parse(localStorage.getItem(key))||[]}catch{return[]}};
   let mem=load(), notify;
   store={
-    watch(cb){notify=cb;cb(mem)},
+    watch(cb){notify=cb;try{opened=!!localStorage.getItem('open:'+id)}catch{}cb(mem)},
+    async open(){localStorage.setItem('open:'+id,'1');opened=true;notify(mem)},
     async add(o,msg,star,photos){const next=[...mem,{...o,id:star?'star':String(Date.now()),msg,photos}];localStorage.setItem(key,JSON.stringify(next));mem=next;notify(mem)},
     async letters(){return mem}
   };
@@ -100,7 +98,7 @@ if(demo){
   let notify, onFail;
   const pull=async full=>{
     const r=await (await fetch(SCRIPT_URL+'?t='+id+(full?'&p=1':'')+'&_='+Date.now())).json();
-    OPEN_AT=r.openAt; badge(); return r.list;
+    opened=r.open; badge(); return r.list;
   };
   const refresh=()=>pull().then(notify).catch(onFail);
   store={
@@ -110,11 +108,34 @@ if(demo){
       if(!r.ok)throw new Error('거절됨');
       await refresh();
     },
+    async open(){
+      const r=await (await fetch(SCRIPT_URL,{method:'POST',body:JSON.stringify({t:id,open:true,key:ownerKey})})).json();
+      if(!r.ok)throw new Error('거절됨');
+      await refresh();
+    },
     letters:()=>pull(true)
   };
 }
 
+function badge(){$('#badge').textContent=opened?'복주머니가 열렸어요 🎁':'주인이 열면 공개돼요 🔒'}
+badge();
 /* 복주머니 그림 */
+const SPOTS=[[70,250],[570,240],[65,420],[575,430],[75,580],[565,590],[120,110],[520,110],[180,715],[460,715],[320,730],[60,710],[580,710]];
+const spot=i=>{const [a,b]=SPOTS[i%SPOTS.length], n=Math.floor(i/SPOTS.length)*26;return [a+n,b-n]};
+// 날아가는 중인 편지는 아직 흩뿌리지 않아요
+const friends=()=>list.filter(o=>o.id!=='star'&&!(shot&&o.name===shot.name));
+function drawScatter(now){
+  if(openedAt===null)return;
+  friends().forEach((o,i)=>{
+    const p=clamp((now-openedAt)/1000-1-(i%13)*.08);
+    if(!p)return;
+    const k=1-Math.pow(1-p,3), [tx,ty]=spot(i);
+    const px=320+(tx-320)*k, py=330+(ty-330)*k-Math.sin(p*Math.PI)*90;
+    x.save();x.translate(px,py);x.rotate((1-k)*6+((i*37)%9-4)*.06);
+    x.drawImage(paper,-65,-65,130,130);x.restore();
+    if(p===1){x.font="22px Jua,sans-serif";x.textAlign='center';x.lineWidth=5;x.strokeStyle='#111d38';x.fillStyle='#fff';x.strokeText(o.name,px,py+52);x.fillText(o.name,px,py+52)}
+  });
+}
 const x=$('#c').getContext('2d');
 let openedAt=null, shot=null; // shot: 날아가는 화살
 // 그림판을 화면 너비만큼 넓혀서 화살이 화면 밖에서 날아오게 해요. off: 복주머니를 가운데 두는 여백
@@ -156,7 +177,7 @@ function drawShot(now){
   else{x.save();x.beginPath();x.rect(0,0,640,openedAt===null?300:420);x.clip();drawLetter(320,180+330*drop,170-60*drop);x.restore()}
   if(e>=3){$('#info').textContent=shot.name+'님의 편지가 들어갔어요!';shot=null}
 }
-function frame(now){x.setTransform(1,0,0,1,0,0);x.clearRect(0,0,$('#c').width,800);x.translate(off,0);drawBag(now);if(shot)drawShot(now);requestAnimationFrame(frame)}
+function frame(now){x.setTransform(1,0,0,1,0,0);x.clearRect(0,0,$('#c').width,800);x.translate(off,0);drawBag(now);drawScatter(now);if(shot)drawShot(now);requestAnimationFrame(frame)}
 requestAnimationFrame(frame);
 
 /* 화면 */
@@ -183,30 +204,38 @@ async function shrink(file){
   throw new Error('사진이 너무 커요');
 }
 async function openLetter(o){
-  if(!isOpen())return show('아직 잠겨 있어요 🔒',`${o.name}님의 편지는 ${openText()}에 열려요.`);
+  if(!isOpen())return show('아직 잠겨 있어요 🔒',CLOSED);
   try{
     const l=(await store.letters()).find(v=>v.id===o.id);
     show(o.name+'님의 편지',l?.msg||'편지를 찾지 못했어요.',...(l?.photos||[]).map(picture));
   }catch{show('열지 못했어요','인터넷 연결을 확인하고 다시 눌러주세요.')}
 }
 function render(){
+  if(opened&&openedAt===null)openedAt=performance.now();
+  $('#letters').hidden=opened;
+  if($('#openBtn'))$('#openBtn').hidden=opened;
   $('#letters').replaceChildren(...list.map(o=>{
     const b=document.createElement('button');b.className='sub';
     b.textContent=(o.id==='star'?'👽 ':'✉️ ')+o.name;b.onclick=()=>openLetter(o);return b;
   }));
-  if(!shot)$('#info').textContent=!list.length?'첫 편지를 보내주세요':isOpen()&&openedAt===null?'복주머니를 눌러 열어보세요':`편지 ${list.length}통이 담겼어요`;
+  if(!shot)$('#info').textContent=!list.length?'첫 편지를 보내주세요':opened?'흩어진 편지를 눌러 읽어보세요':`편지 ${list.length}통이 담겼어요`;
   if($('#starBtn'))$('#starBtn').hidden=list.some(o=>o.id==='star');
 }
+async function openBag(){
+  if(!confirm('지금 복주머니를 열까요? 열면 링크를 가진 모두가 편지를 읽을 수 있고, 다시 닫을 수 없어요.'))return;
+  try{await store.open();badge()}catch{$('#info').textContent='열지 못했어요. 잠시 뒤 다시 눌러주세요.'}
+}
 $('#c').onclick=e=>{
-  if(!id||!isOpen()){$('#info').textContent=id?openText()+'에 열 수 있어요':'먼저 복주머니를 만들어 주세요';return}
-  if(openedAt===null){openedAt=performance.now();$('#info').textContent='짠! 외계인을 누르면 주인의 편지가 보여요';return}
-  const b=$('#c').getBoundingClientRect(), star=list.find(o=>o.id==='star');
-  if(star&&(e.clientY-b.top)/b.height<.48)openLetter(star);
+  if(!id){$('#info').textContent='먼저 복주머니를 만들어 주세요';return}
+  if(!opened){if(isOwner)openBag();else $('#info').textContent=CLOSED;return}
+  const c=$('#c'), b=c.getBoundingClientRect();
+  const px=(e.clientX-b.left)*c.width/b.width-off, py=(e.clientY-b.top)*800/b.height;
+  const hit=friends().find((o,i)=>{const [a,d]=spot(i);return Math.hypot(px-a,py-d)<65});
+  const star=list.find(o=>o.id==='star');
+  if(hit)openLetter(hit);
+  else if(star&&px>190&&px<450&&py>80&&py<380)openLetter(star);
 };
 function button(text,cls,fn){const b=document.createElement('button');b.textContent=text;b.className=cls;b.onclick=fn;$('#actions').append(b);return b}
-function badge(){$('#badge').textContent=isOpen()?'편지가 열렸어요 🎁':openText()+' 오픈 🔒'}
-badge();setInterval(badge,1000);
-
 if(!id){
   $('#info').textContent='친구들의 편지를 모을 복주머니를 만들어 보세요.';
   button('내 복주머니 만들기','',()=>$('#make').showModal());
@@ -230,13 +259,14 @@ if(!id){
     $('#write').showModal();
   };
   button('✉ 편지 쓰기','',()=>openWrite(false));
+  if(isOwner){const o=button('🧧 복주머니 열기','',openBag);o.id='openBtn'}
   if(isOwner){const btn=button('👽 외계인 편지 쓰기','',()=>openWrite(true));btn.id='starBtn';btn.hidden=true}
   button('링크 복사','sub',async e=>{
     try{await navigator.clipboard.writeText(location.href);e.target.textContent='복사했어요'}
     catch{prompt('이 주소를 복사하세요',location.href)}
   });
   button('모든 편지 보기','sub',async()=>{
-    if(!isOpen())return show('아직 잠겨 있어요 🔒',`모든 편지는 ${openText()}에 열려요.`);
+    if(!isOpen())return show('아직 잠겨 있어요 🔒',CLOSED);
     if(!list.length)return show('아직 편지가 없어요','첫 편지를 보내주세요.');
     try{
       const all=await store.letters();
